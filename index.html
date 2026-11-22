@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Calm 脚本站</title>
+<style>
+  :root{
+    --bg:#0f1115; --card:#171a21; --text:#e6e8ee; --muted:#8a90a0;
+    --accent:#5b9dff; --border:#262b36;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    line-height:1.6}
+  .wrap{max-width:720px;margin:0 auto;padding:48px 20px 64px}
+  header h1{font-size:28px;margin:0 0 4px}
+  header p{color:var(--muted);margin:0 0 32px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;
+    padding:20px 22px;margin-bottom:16px}
+  .card h2{font-size:18px;margin:0 0 6px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .ver{font-size:12px;color:var(--accent);background:rgba(91,157,255,.12);
+    border:1px solid rgba(91,157,255,.35);border-radius:99px;padding:1px 10px;font-weight:normal}
+  .card p.desc{color:var(--muted);margin:6px 0 14px;font-size:14px}
+  .meta{font-size:12px;color:var(--muted);margin:12px 0 0}
+  a.btn{display:inline-block;padding:7px 16px;border-radius:8px;text-decoration:none;
+    font-size:14px;background:var(--accent);color:#fff;margin-right:10px}
+  a.btn.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+  .log{font-size:13px;color:var(--muted);margin:12px 0 0;white-space:pre-wrap}
+  .loading{color:var(--muted)}
+  footer{margin-top:40px;color:var(--muted);font-size:13px;
+    border-top:1px solid var(--border);padding-top:16px}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Calm 脚本站</h1>
+    <p>Calm 浏览器的用户脚本分发页 — 脚本更新走这里，无需更新安装包</p>
+  </header>
+
+  <main id="list"><p class="loading">加载脚本列表中…</p></main>
+
+  <noscript>
+    <p>请启用 JavaScript 查看脚本列表，或直接查看 <a href="scripts.json">scripts.json</a>。</p>
+  </noscript>
+
+  <footer>
+    数据源：<a href="scripts.json">scripts.json</a> ·
+    镜像：<a href="https://cdn.jsdelivr.net/gh/longyakss/calm-scripts@main/scripts.json">jsDelivr</a> ·
+    <a href="https://github.com/longyakss/calm-scripts">GitHub</a>
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  function esc(s) {
+    var d = document.createElement('div');
+    d.textContent = String(s == null ? '' : s);
+    return d.innerHTML;
+  }
+  fetch('scripts.json?t=' + Date.now())
+    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (data) {
+      var el = document.getElementById('list');
+      if (!data.scripts || !data.scripts.length) {
+        el.innerHTML = '<p class="loading">还没有脚本。</p>';
+        return;
+      }
+      el.innerHTML = data.scripts.map(function (s) {
+        return '<section class="card">'
+          + '<h2>' + esc(s.name) + ' <span class="ver">v' + esc(s.version) + '</span></h2>'
+          + '<p class="desc">' + esc(s.description) + '</p>'
+          + '<a class="btn" href="' + esc(s.file) + '">安装脚本</a>'
+          + (s.homepage ? '<a class="btn ghost" href="' + esc(s.homepage) + '">源码</a>' : '')
+          + (s.changelog ? '<p class="log">更新日志：' + esc(s.changelog) + '</p>' : '')
+          + '<p class="meta">更新于 ' + esc(s.updatedAt || data.updatedAt) + '</p>'
+          + '</section>';
+      }).join('');
+    })
+    .catch(function () {
+      document.getElementById('list').innerHTML =
+        '<p class="loading">加载失败，请刷新重试。</p>';
+    });
+})();
+</script>
+</body>
+</html>

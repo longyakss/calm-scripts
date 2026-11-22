@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "updatedAt": "2026-11-22",
+  "scripts": [
+    {
+      "id": "example",
+      "name": "Calm 示例脚本",
+      "version": "1.0.0",
+      "file": "scripts/example.user.js",
+      "sha256": "9ce59a7f2d392ee2cdfcd79d8d533b58ecc1fe59c7544b332decab366527fdf8",
+      "description": "示例脚本：在页面右下角显示角标几秒后消失，用于验证脚本分发链路可用",
+      "changelog": "首个版本",
+      "updatedAt": "2026-11-22",
+      "url": "https://longyakss.github.io/calm-scripts/scripts/example.user.js",
+      "mirrors": [
+        "https://cdn.jsdelivr.net/gh/longyakss/calm-scripts@main/scripts/example.user.js",
+        "https://raw.githubusercontent.com/longyakss/calm-scripts/main/scripts/example.user.js"
+      ],
+      "homepage": "https://github.com/longyakss/calm-scripts/blob/main/scripts/example.user.js"
+    }
+  ]
+}
