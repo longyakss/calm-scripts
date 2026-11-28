@@ -1,7 +1,23 @@
 {
   "schema": 1,
-  "updatedAt": "2026-11-22",
+  "updatedAt": "2026-11-29",
   "scripts": [
+    {
+      "id": "linovelib-downloader",
+      "name": "小说/漫画下载",
+      "version": "0.8.0",
+      "file": "scripts/linovelib-downloader.user.js",
+      "sha256": "9b035ec618360eb2bb215591e647d6bd4e59a2ca5fdbef02effc06679d836c62",
+      "description": "轻小说文库（linovelib / bilinovel）整本打包：选卷下载为 EPUB（含插图）或 TXT，保存到 Download/文档。VIP 章节需先在浏览器登录。",
+      "changelog": "0.8.0 插图限并发 3 + 单图重试 3 次；章节任意错误重试；失败进度可见",
+      "updatedAt": "2026-11-29",
+      "url": "https://longyakss.github.io/calm-scripts/scripts/linovelib-downloader.user.js",
+      "mirrors": [
+        "https://cdn.jsdelivr.net/gh/longyakss/calm-scripts@main/scripts/linovelib-downloader.user.js",
+        "https://raw.githubusercontent.com/longyakss/calm-scripts/main/scripts/linovelib-downloader.user.js"
+      ],
+      "homepage": "https://github.com/longyakss/calm-scripts/blob/main/scripts/linovelib-downloader.user.js"
+    },
     {
       "id": "example",
       "name": "Calm 示例脚本",
