@@ -597,6 +597,27 @@
     function saveFile(name, mime, bytes) { return saveB64(name, mime, bytesToBase64(bytes)); }
     function saveB64(name, mime, b64) {
         var B = window.CalmBridge;
+        // 分块保存优先:大文件(上百 MB 画集)整包 base64 会让桥端 Base64.decode OOM
+        // (实测 127MB base64 在 200MB 堆上限必崩)。按 4 字符对齐切 8MB 块逐块传。
+        if (B && typeof B.saveFileChunkAsync === 'function' && b64.length > 1 << 22) {
+            var CHUNK = 8 << 20;                    // 8MB 的 base64/块
+            CHUNK -= CHUNK % 4;                     // 4 字符对齐(padding 只在末块)
+            var total = Math.ceil(b64.length / CHUNK);
+            var seq = Promise.resolve();
+            for (var ci = 0; ci < total; ci++) {
+                (function (i) {
+                    seq = seq.then(function () {
+                        return bridgeCallAsync('saveFileChunk',
+                            [name, mime, b64.slice(i * CHUNK, (i + 1) * CHUNK), i, i === total - 1], 120000)
+                            .then(function (payload) {
+                                if (payload !== 'ok') { toast('保存失败:' + payload); return false; }
+                                if (i === total - 1) { toast('已保存:Download/文档/' + name); return true; }
+                            });
+                    });
+                })(ci);
+            }
+            return seq.catch(function (e) { toast('保存失败:' + e.message); return false; });
+        }
         // 优先异步桥(大文件不阻塞页面)
         if (B && typeof B.saveFileAsync === 'function') {
             return bridgeCallAsync('saveFile', [name, mime, b64], 120000).then(function (payload) {

@@ -7,9 +7,9 @@
       "name": "小说/漫画下载",
       "version": "0.9.0",
       "file": "scripts/linovelib-downloader.user.js",
-      "sha256": "ad04824c58e333c266bfc8e3fafd8d1cf299569700d53da826510deb1bfa5c73",
+      "sha256": "11d7c255e49276a559674d2adab636a7c1696cba2855e825111f73d45fcd2825",
       "description": "轻小说文库(linovelib/bilinovel)整本打包为 EPUB(含插图)或 TXT;ArtSee 艺视设定集(artsee.cc)按页码范围下载为 ZIP 图片包或 PDF,保存到 Download/文档。",
-      "changelog": "0.9.0 新增 ArtSee 设定集漫画下载(ZIP/PDF/页码范围);ZIP 打包改流式 base64 拼接,大画集内存减半",
+      "changelog": "0.9.0 新增 ArtSee 设定集漫画下载(ZIP/PDF/页码范围);大文件分块保存,修复整包保存崩溃",
       "updatedAt": "2026-12-06",
       "url": "https://longyakss.github.io/calm-scripts/scripts/linovelib-downloader.user.js",
       "mirrors": [
