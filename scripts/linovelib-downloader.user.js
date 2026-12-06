@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         小说/漫画下载
 // @namespace    calm/linovelib
-// @version      0.8.0
-// @description  轻小说文库(linovelib/bilinovel)整本打包:选卷下载为 EPUB(含插图)或 TXT,保存到 Download/文档。VIP 章节需先在浏览器登录。
+// @version      0.9.0
+// @description  轻小说文库(linovelib/bilinovel)整本打包为 EPUB(含插图)或 TXT;ArtSee 艺视设定集(artsee.cc)按页码范围下载为 ZIP 图片包或 PDF。保存到 Download/文档。
+// @match        *://artsee.cc/collection/*
 // @match        *://www.linovelib.com/novel/*
 // @match        *://w.linovelib.com/novel/*
 // @match        *://www.bilinovel.com/novel/*
@@ -17,9 +18,13 @@
     if (window.__CALM_NOVEL_DL__) return; // 防重复注入
     window.__CALM_NOVEL_DL__ = true;
 
-    var M = location.pathname.match(/^\/novel\/(\d+)(?:\.html|\/|$)/);
-    if (!M) return; // 只在书籍相关页生效
-    var BOOK_ID = M[1];
+    // 站点分流:artsee 设定集页走漫画下载,其余按轻小说文库处理。
+    // 实际分发在 IIFE 末尾——上面的 var(CRC_TABLE/桥回调表等)要先完成初始化
+    var IS_ARTSEE = /^\/collection\/\d+/.test(location.pathname);
+
+    var M = IS_ARTSEE ? null : location.pathname.match(/^\/novel\/(\d+)(?:\.html|\/|$)/);
+    if (!IS_ARTSEE && !M) return; // 只在书籍相关页生效
+    var BOOK_ID = M ? M[1] : '';
 
     // ============ 小工具 ============
     function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -339,14 +344,56 @@
         return (c ^ 0xFFFFFFFF) >>> 0;
     }
     function strBytes(s) { return new TextEncoder().encode(s); }
-    // files: [{name, data(Uint8Array)}] —— mimetype 必须第一个且 STORE
+    // 二进制字符串(每个 char 一字节)→ 字节。TextEncoder 会把 >127 的 char 按 UTF-8 展开,不能用
+    function strBin(s) {
+        var u = new Uint8Array(s.length);
+        for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 0xFF;
+        return u;
+    }
+    function b64ToU8(b64) {
+        var bin = atob(b64), u = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        return u;
+    }
+    /**
+     * 流式 base64 拼接。entries: {u8:Uint8Array} | {bin:二进制字符串} | {b64:base64字符串(可带 padding)}。
+     * 各段单独编码时结尾会带 '=' padding,直接字符串相接会让解码器遇 padding 停止,
+     * 必须按字节对齐:凑满 3 字节组才编码输出,余数跨段携带,只有最后一段允许 padding。
+     */
+    function b64Join(entries) {
+        var rem = new Uint8Array(0), out = [];
+        function flush(bytes) {
+            var total = rem.length + bytes.length;
+            if (total < 3) {
+                var m0 = new Uint8Array(total); m0.set(rem); m0.set(bytes, rem.length);
+                rem = m0; return;
+            }
+            var full = total - (total % 3);
+            var buf = new Uint8Array(full);
+            buf.set(rem, 0);
+            var take = full - rem.length;
+            buf.set(bytes.subarray(0, take), rem.length);
+            out.push(bytesToBase64(buf));
+            rem = new Uint8Array(bytes.length - take);
+            rem.set(bytes.subarray(take));
+        }
+        for (var i = 0; i < entries.length; i++) {
+            var e = entries[i];
+            flush(e.u8 || (e.b64 !== undefined ? b64ToU8(e.b64) : strBin(e.bin)));
+        }
+        if (rem.length) out.push(bytesToBase64(rem));
+        return out.join('');
+    }
+    // files: [{name, data(Uint8Array) | b64(base64), crc?}] —— mimetype 必须第一个且 STORE
+    // 输出 base64:b64Join 流式拼接,各文件分块转 base64 后字节对齐相接,
+    // 省掉一次整包字节拼接,大文件(近百 MB 的画集)能少占一半内存
     function buildZip(files) {
-        var locals = [], centrals = [], offset = 0;
+        var entries = [], centrals = [], offset = 0, cdSize = 0;
         // 固定 DOS 时间(2020-01-01 00:00)
         var dosTime = 0, dosDate = ((2020 - 1980) << 9) | (1 << 5) | 1;
         for (var i = 0; i < files.length; i++) {
-            var nameB = strBytes(files[i].name), data = files[i].data;
-            var crc = crc32(data);
+            var nameB = strBytes(files[i].name), data = files[i].data, dataLen = files[i].b64 !== undefined ? b64LenOf(files[i].b64) : data.length;
+            var crc = files[i].crc != null ? files[i].crc : crc32(files[i].b64 !== undefined ? b64ToU8(files[i].b64) : data);
             var lh = new DataView(new ArrayBuffer(30));
             lh.setUint32(0, 0x04034b50, true);
             lh.setUint16(4, 20, true);        // version needed
@@ -355,11 +402,11 @@
             lh.setUint16(10, dosTime, true);
             lh.setUint16(12, dosDate, true);
             lh.setUint32(14, crc, true);
-            lh.setUint32(18, data.length, true);
-            lh.setUint32(22, data.length, true);
+            lh.setUint32(18, dataLen, true);
+            lh.setUint32(22, dataLen, true);
             lh.setUint16(26, nameB.length, true);
             lh.setUint16(28, 0, true);
-            locals.push(new Uint8Array(lh.buffer), nameB, data);
+            entries.push({ bin: binStr(new Uint8Array(lh.buffer)) }, { bin: binStr(nameB) }, files[i].b64 !== undefined ? { b64: files[i].b64 } : { u8: data });
 
             var ch = new DataView(new ArrayBuffer(46));
             ch.setUint32(0, 0x02014b50, true);
@@ -370,30 +417,33 @@
             ch.setUint16(12, dosTime, true);
             ch.setUint16(14, dosDate, true);
             ch.setUint32(16, crc, true);
-            ch.setUint32(20, data.length, true);
-            ch.setUint32(24, data.length, true);
+            ch.setUint32(20, dataLen, true);
+            ch.setUint32(24, dataLen, true);
             ch.setUint16(28, nameB.length, true);
             // 30-42: extra/comment/disk/attr 均为 0
             ch.setUint32(42, offset, true);   // 本地头偏移
-            centrals.push(new Uint8Array(ch.buffer), nameB);
+            // central directory 必须集中在所有本地条目之后,不能与本地数据交错
+            centrals.push({ bin: binStr(new Uint8Array(ch.buffer)) }, { bin: binStr(nameB) });
 
-            offset += 30 + nameB.length + data.length;
+            offset += 30 + nameB.length + dataLen;
+            cdSize += 46 + nameB.length;
         }
-        var cdSize = 0;
-        for (var j = 0; j < centrals.length; j++) cdSize += centrals[j].length;
         var eocd = new DataView(new ArrayBuffer(22));
         eocd.setUint32(0, 0x06054b50, true);
         eocd.setUint16(8, files.length, true);
         eocd.setUint16(10, files.length, true);
         eocd.setUint32(12, cdSize, true);
         eocd.setUint32(16, offset, true);
-        var all = locals.concat(centrals, [new Uint8Array(eocd.buffer)]);
-        var total = 0;
-        for (var m = 0; m < all.length; m++) total += all[m].length;
-        var out = new Uint8Array(total), pos = 0;
-        for (var q = 0; q < all.length; q++) { out.set(all[q], pos); pos += all[q].length; }
-        return out;
+        entries.push.apply(entries, centrals);
+        entries.push({ bin: binStr(new Uint8Array(eocd.buffer)) });
+        return b64Join(entries);
     }
+    function binStr(u8) {
+        var s = '';
+        for (var i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+        return s;
+    }
+    function b64LenOf(b64) { return b64.length / 4 * 3 - (b64.match(/=+$/) || [''])[0].length; }
     function bytesToBase64(bytes) {
         var s = '', chunk = 0x8000;
         for (var i = 0; i < bytes.length; i += chunk) {
@@ -544,8 +594,8 @@
     }
 
     // ============ 落盘 ============
-    function saveFile(name, mime, bytes) {
-        var b64 = bytesToBase64(bytes);
+    function saveFile(name, mime, bytes) { return saveB64(name, mime, bytesToBase64(bytes)); }
+    function saveB64(name, mime, b64) {
         var B = window.CalmBridge;
         // 优先异步桥(大文件不阻塞页面)
         if (B && typeof B.saveFileAsync === 'function') {
@@ -565,7 +615,10 @@
             return Promise.resolve(false);
         }
         // 桌面浏览器兜底:Blob 下载
+        var bin = atob(b64), bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         var blob = new Blob([bytes], { type: mime });
+        try { window.__CALM_LAST_SAVE = { name: name, mime: mime, blob: blob }; } catch (e) {} // 调试引用,便于自动化测试取回产物
         var a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
         a.download = name;
@@ -575,8 +628,312 @@
         return Promise.resolve(true);
     }
 
-    // ============ UI ============
+    // ============ ArtSee 艺视设定集(artsee.cc)漫画下载 ============
+    // 站点是 Nuxt SSR:HTML 里只有前十几张图,完整清单在 /api/collections/{id} 的 data.images
+    // (带签名的图床直链)。图床 qc.artsee.cc 允许 artsee.cc 跨域且不校验 Referer,
+    // 页面内 fetch 即可取图;失败再走原生桥。输出 ZIP(原格式图片,按页码命名)或 PDF。
+    function artseeMain() {
+        var M = location.pathname.match(/^\/collection\/(\d+)/);
+        if (!M) return;
+        var CID = M[1];
+        var IMG_CONCURRENCY = 4;
+
+        function withTimeout(p, ms) {
+            return new Promise(function (resolve, reject) {
+                var t = setTimeout(function () { reject(new Error('超时')); }, ms);
+                p.then(function (v) { clearTimeout(t); resolve(v); }, function (e) { clearTimeout(t); reject(e); });
+            });
+        }
+        function b64ToBytes(b64) {
+            var bin = atob(b64), bytes = new Uint8Array(bin.length);
+            for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            return bytes;
+        }
+
+        // 取设定集清单:{title, count, images:[{image_url, order}]}(按页码升序)
+        function loadCollection() {
+            var url = location.origin + '/api/collections/' + CID;
+            return fetch(url, { credentials: 'include' }).then(function (r) {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.json();
+            }).catch(function () {
+                return bridgeFetchHtml(url).then(JSON.parse);
+            }).then(function (j) {
+                var d = j && j.data, imgs = d && d.images;
+                if (!imgs || !imgs.length) throw new Error('图片列表为空(页面结构变化?)');
+                imgs = imgs.slice().sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
+                return { title: d.name || document.title, count: d.image_count || imgs.length, images: imgs };
+            });
+        }
+
+        // 取一页图片 → Uint8Array;页面 fetch 失败 → 原生桥 → 退避重试(共 3 轮)
+        function fetchImage(url, attempt) {
+            attempt = attempt || 1;
+            var viaPage = function () {
+                return withTimeout(fetch(url, { credentials: 'omit' }).then(function (r) {
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    return r.arrayBuffer();
+                }).then(function (buf) { return new Uint8Array(buf); }), 60000);
+            };
+            var viaBridge = function () {
+                return bridgeAsync('fetchBinary', url, location.href, 90000).then(function (r) {
+                    r = String(r || '');
+                    if (r.indexOf('ERR:') === 0) throw new Error(r.slice(4));
+                    return b64ToBytes(r);
+                });
+            };
+            return viaPage().catch(viaBridge).catch(function (e) {
+                if (attempt >= 3) throw e;
+                return sleep(1500 * attempt).then(function () { return fetchImage(url, attempt + 1); });
+            });
+        }
+
+        // ---- 图片识别:按文件头判格式、读尺寸(PDF 页面需要宽高) ----
+        function sniffImage(b) {
+            if (b.length < 16) throw new Error('文件过小');
+            if (b[0] === 0xFF && b[1] === 0xD8) { var j = jpegSize(b, 0) || {}; return { ext: 'jpg', w: j.w, h: j.h, comp: j.comp }; }
+            if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47) return { ext: 'png', w: pngSize(b).w, h: pngSize(b).h };
+            if (b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50)
+                { var v = webpSize(b) || {}; return { ext: 'webp', w: v.w, h: v.h }; }
+            throw new Error('返回内容不是图片');
+        }
+        function jpegSize(b, i) {
+            i += 2;
+            while (i + 9 < b.length) {
+                if (b[i] !== 0xFF) { i++; continue; }
+                var m = b[i + 1];
+                if (m === 0xFF) { i++; continue; }
+                if (m === 0xD8 || m === 0x01 || (m >= 0xD0 && m <= 0xD7)) { i += 2; continue; }
+                var len = (b[i + 2] << 8) | b[i + 3];
+                if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC)
+                    return { h: (b[i + 5] << 8) | b[i + 6], w: (b[i + 7] << 8) | b[i + 8], comp: b[i + 9] };
+                i += 2 + len;
+            }
+            return null;
+        }
+        function pngSize(b) {
+            return { w: (b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19], h: (b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23] };
+        }
+        function webpSize(b) {
+            var fourcc = String.fromCharCode(b[12], b[13], b[14], b[15]);
+            if (fourcc === 'VP8X') return { w: 1 + (b[24] | (b[25] << 8) | (b[26] << 16)), h: 1 + (b[27] | (b[28] << 8) | (b[29] << 16)) };
+            if (fourcc === 'VP8L') {
+                var bits = b[29] | (b[30] << 8) | (b[31] << 16) | (b[32] << 24);
+                return { w: (bits & 0x3FFF) + 1, h: ((bits >>> 14) & 0x3FFF) + 1 };
+            }
+            if (fourcc === 'VP8 ') return { w: (b[26] | (b[27] << 8)) & 0x3FFF, h: (b[28] | (b[29] << 8)) & 0x3FFF };
+            return null;
+        }
+
+        // 非 JPEG 页转 JPEG(PDF 不能内嵌 webp/png):canvas 解码重编码,最长边限 4096 控内存
+        function toJpeg(bytes, type) {
+            return new Promise(function (resolve, reject) {
+                var blob = new Blob([bytes], { type: 'image/' + type });
+                function draw(src, w, h) {
+                    var k = Math.min(1, 4096 / Math.max(w, h));
+                    var cv = document.createElement('canvas');
+                    cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+                    try {
+                        var ctx = cv.getContext('2d');
+                        ctx.fillStyle = '#fff';
+                        ctx.fillRect(0, 0, cv.width, cv.height);
+                        ctx.drawImage(src, 0, 0, cv.width, cv.height);
+                    } catch (e) { reject(e); return; }
+                    cv.toBlob(function (out) {
+                        if (!out) { reject(new Error('canvas 编码失败')); return; }
+                        out.arrayBuffer().then(function (buf) { resolve(new Uint8Array(buf)); }, reject);
+                    }, 'image/jpeg', 0.92);
+                }
+                function viaImage() {
+                    var u = URL.createObjectURL(blob), im = new Image();
+                    im.onload = function () { URL.revokeObjectURL(u); draw(im, im.naturalWidth, im.naturalHeight); };
+                    im.onerror = function () { URL.revokeObjectURL(u); reject(new Error('图片解码失败')); };
+                    im.src = u;
+                }
+                if (typeof createImageBitmap === 'function') {
+                    createImageBitmap(blob).then(function (bmp) { draw(bmp, bmp.width, bmp.height); }, viaImage);
+                } else viaImage();
+            });
+        }
+
+        // ---- 打包:全程只拼 base64(每段长度恒为 4 的倍数),不在 JS 里拼整本字节 ----
+        // pages: [{b64, ext, crc, size, w, h, comp}]
+        function buildZipB64(pages, pad) {
+            var files = [];
+            pages.forEach(function (pg, i) {
+                files.push({ name: String(i + 1).padStart(pad, '0') + '.' + pg.ext, data: new Uint8Array(pg.size), crc: pg.crc, b64: pg.b64 });
+            });
+            return buildZip(files);
+        }
+        function pdfText(s) {
+            var h = 'FEFF';
+            for (var i = 0; i < s.length; i++) h += (s.charCodeAt(i) + 0x10000).toString(16).slice(1);
+            return '<' + h + '>';
+        }
+        function num(v) { return String(Math.round(v * 100) / 100); }
+        function buildPdfB64(pages, title) {
+            var entries = [], xref = {}, offset = 0, n = pages.length;
+            function text(s) { entries.push({ bin: s }); offset += s.length; }
+            function obj(k, body) { xref[k] = offset; text(k + ' 0 obj\n' + body + '\nendobj\n'); }
+            function num(v) { return String(Math.round(v * 100) / 100); }
+            text('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n');
+            var kids = [], i;
+            for (i = 0; i < n; i++) kids.push((3 + 3 * i) + ' 0 R');
+            obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+            obj(2, '<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + n + ' >>');
+            for (i = 0; i < n; i++) {
+                var pg = pages[i], base = 3 + 3 * i;
+                var k = Math.min(595 / pg.w, 842 / pg.h);
+                var cs = pg.comp === 1 ? '/DeviceGray' : pg.comp === 4 ? '/DeviceCMYK' : '/DeviceRGB';
+                obj(base, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + num(pg.w * k) + ' ' + num(pg.h * k) + ']' +
+                    ' /Resources << /XObject << /Im0 ' + (base + 1) + ' 0 R >> >> /Contents ' + (base + 2) + ' 0 R >>');
+                xref[base + 1] = offset;
+                text((base + 1) + ' 0 obj\n<< /Type /XObject /Subtype /Image /Width ' + pg.w + ' /Height ' + pg.h +
+                    ' /ColorSpace ' + cs + ' /BitsPerComponent 8 /Filter /DCTDecode /Length ' + pg.size + ' >>\nstream\n');
+                entries.push({ b64: pg.b64 }); offset += pg.size;
+                text('\nendstream\nendobj\n');
+                var csq = 'q ' + num(pg.w * k) + ' 0 0 ' + num(pg.h * k) + ' 0 0 cm /Im0 Do Q';
+                obj(base + 2, '<< /Length ' + csq.length + ' >>\nstream\n' + csq + '\nendstream');
+            }
+            var info = 3 + 3 * n;
+            obj(info, '<< /Title ' + pdfText(title) + ' /Producer (Calm) >>');
+            var start = offset;
+            text('xref\n0 ' + (info + 1) + '\n0000000000 65535 f \n');
+            for (i = 1; i <= info; i++) text(String(xref[i]).padStart(10, '0') + ' 00000 n \n');
+            text('trailer\n<< /Size ' + (info + 1) + ' /Root 1 0 R /Info ' + info + ' 0 R >>\nstartxref\n' + start + '\n%%EOF');
+            return b64Join(entries);
+        }
+
+        // ---- UI ----
+        var ball = document.createElement('div');
+        ball.id = 'cndl-ball';
+        ball.textContent = '漫';
+        ball.title = '漫画下载';
+        ball.style.cssText = 'position:fixed;right:14px;bottom:120px;width:44px;height:44px;border-radius:50%;' +
+            'background:#1e88e5;color:#fff;font-size:20px;line-height:44px;text-align:center;z-index:2147483000;' +
+            'box-shadow:0 2px 8px rgba(0,0,0,.35);user-select:none;cursor:pointer;font-family:sans-serif;';
+        document.body.appendChild(ball);
+
+        var panel = null, meta = null, running = false, abortFlag = false;
+        ball.addEventListener('click', function () {
+            if (panel) { panel.style.display = panel.style.display === 'none' ? 'block' : 'none'; return; }
+            panel = buildPanel();
+            document.body.appendChild(panel);
+            loadCollection().then(function (m) {
+                meta = m;
+                var info = document.getElementById('as-info'), to = document.getElementById('as-to');
+                if (!info) return;
+                info.innerHTML = '<b>' + esc(m.title) + '</b><br>共 ' + m.images.length + ' 页';
+                if (to) to.value = m.images.length;
+            }).catch(function (e) {
+                var info = document.getElementById('as-info');
+                if (info) info.textContent = '清单获取失败:' + e.message;
+            });
+        });
+
+        function buildPanel() {
+            var d = document.createElement('div');
+            d.style.cssText = 'position:fixed;right:14px;bottom:180px;width:290px;max-height:70vh;overflow:auto;' +
+                'background:#fff;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,.3);z-index:2147483001;' +
+                'padding:12px;font-family:sans-serif;font-size:13px;color:#222;';
+            d.innerHTML =
+                '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
+                '<b style="font-size:14px;">漫画下载</b>' +
+                '<span data-x style="cursor:pointer;color:#999;padding:2px 6px;">✕</span></div>' +
+                '<div id="as-info" style="color:#666;margin-bottom:6px;">正在读取图片清单…</div>' +
+                '<div style="margin-bottom:8px;">格式:' +
+                '<label><input type="radio" name="as-fmt" value="zip" checked>ZIP 图片包</label>' +
+                '<label style="margin-left:10px;"><input type="radio" name="as-fmt" value="pdf">PDF</label></div>' +
+                '<div style="margin-bottom:8px;">页码 <input id="as-from" type="number" min="1" value="1" style="width:56px;"> – ' +
+                '<input id="as-to" type="number" min="1" style="width:56px;"></div>' +
+                '<div style="display:flex;gap:8px;">' +
+                '<button id="as-stop" style="flex:1;padding:6px 0;border:1px solid #ddd;background:#f5f5f5;border-radius:6px;cursor:pointer;">停止</button>' +
+                '<button id="as-go" style="flex:2;padding:6px 0;border:none;background:#1e88e5;color:#fff;border-radius:6px;cursor:pointer;">开始下载</button></div>' +
+                '<pre id="cndl-log" style="margin-top:8px;max-height:18vh;overflow:auto;background:#f7f7f7;border-radius:6px;padding:6px;font-size:11px;white-space:pre-wrap;display:none;"></pre>';
+            d.querySelector('[data-x]').onclick = function () { d.style.display = 'none'; };
+            d.querySelector('#as-go').onclick = startDownload;
+            d.querySelector('#as-stop').onclick = function () { abortFlag = true; log('正在停止…'); };
+            return d;
+        }
+
+        function clampInt(v, lo, hi, dflt) {
+            v = parseInt(v, 10);
+            return isNaN(v) ? dflt : Math.min(hi, Math.max(lo, v));
+        }
+        function startDownload() {
+            if (running || !meta) return;
+            var fmt = (document.querySelector('input[name=as-fmt]:checked') || {}).value || 'zip';
+            var total = meta.images.length;
+            var from = clampInt(document.getElementById('as-from').value, 1, total, 1);
+            var to = clampInt(document.getElementById('as-to').value, from, total, total);
+            var list = meta.images.slice(from - 1, to);
+            var pad = String(total).length;
+            running = true; abortFlag = false;
+            var logEl = document.getElementById('cndl-log'), info = document.getElementById('as-info');
+            if (logEl) { logEl.style.display = 'block'; logEl.textContent = ''; }
+            log('开始:第 ' + from + '–' + to + ' 页,共 ' + list.length + ' 页 → ' + fmt.toUpperCase());
+
+            // out[i] = {b64, ext, crc, size, w, h, comp};失败页为 null
+            var out = [], ok = 0, failed = [];
+            list.forEach(function (im, i) { im._i = i; });
+            function worker(im) {
+                if (abortFlag) return Promise.resolve();
+                return fetchImage(im.image_url).then(function (bytes) {
+                    var s = sniffImage(bytes);
+                    out[im._i] = { b64: bytesToBase64(bytes), ext: s.ext, size: bytes.length, crc: crc32(bytes), w: s.w, h: s.h, comp: s.comp };
+                    ok++;
+                }).catch(function (e) {
+                    failed.push(from + im._i);
+                    log('✗ 第 ' + (from + im._i) + ' 页:' + e.message);
+                }).then(function () {
+                    if (info) info.textContent = '已下载 ' + (ok + failed.length) + '/' + list.length + ' · 失败 ' + failed.length;
+                });
+            }
+            function packFail(e) {
+                log('打包失败:' + e.message);
+                toast('打包失败:' + e.message);
+                running = false;
+            }
+            runPool(list, IMG_CONCURRENCY, worker).then(function () {
+                if (abortFlag) { log('已中止'); running = false; return; }
+                var pages = [];
+                for (var i = 0; i < list.length; i++) if (out[i]) pages.push(out[i]);
+                log('抓取完成:成功 ' + ok + '/' + list.length + (failed.length ? ',失败页 ' + failed.join(',') : ''));
+                if (!pages.length) { toast('没有成功下载的页'); running = false; return; }
+                var name = safeName(meta.title) + '.' + fmt;
+                if (fmt === 'zip') {
+                    saveB64(name, 'application/zip', buildZipB64(pages, pad)).then(function () { running = false; });
+                    return;
+                }
+                // PDF:非 JPEG 页逐张转码(串行,控内存)
+                var chain = Promise.resolve();
+                pages.forEach(function (pg, i) {
+                    chain = chain.then(function () {
+                        if (pg.ext === 'jpg') return;
+                        return toJpeg(b64ToBytes(pg.b64), pg.ext).then(function (bytes) {
+                            var s = sniffImage(bytes);
+                            pages[i] = { b64: bytesToBase64(bytes), ext: 'jpg', size: bytes.length, w: s.w, h: s.h };
+                            log('转码 PDF 页 ' + (i + 1) + '/' + pages.length + '(' + pg.ext + ' → jpg)');
+                        });
+                    });
+                });
+                chain.then(function () {
+                    if (pages.some(function (pg) { return !pg.w || !pg.h; })) throw new Error('有页面读不到图片尺寸');
+                    return saveB64(name, 'application/pdf', buildPdfB64(pages, meta.title)).then(function () { running = false; });
+                }).catch(packFail);
+            });
+        }
+
+        window.__CNDL_DEBUG_ARTSEE = { loadCollection: loadCollection, fetchImage: fetchImage, buildZipB64: buildZipB64, buildPdfB64: buildPdfB64, sniffImage: sniffImage, toJpeg: toJpeg, crc32: crc32 };
+    }
+
+    // ============ UI(轻小说文库) ============
+    if (IS_ARTSEE) {
+        artseeMain();
+        return;
+    }
     var ball = document.createElement('div');
+
     ball.id = 'cndl-ball';
     ball.textContent = '书';
     ball.title = '小说/漫画下载';
@@ -768,8 +1125,8 @@
                 }).catch(function () { delete imgMap[catalog.cover]; });
             coverP.then(function () {
                 try {
-                    var bytes2 = buildEpub(catalog, outSections, imgMap);
-                    saveFile(safeName(catalog.title) + '.epub', 'application/epub+zip', bytes2)
+                    var epubB64 = buildEpub(catalog, outSections, imgMap);
+                    saveB64(safeName(catalog.title) + '.epub', 'application/epub+zip', epubB64)
                         .then(function () { running = false; });
                 } catch (e) { packFail(e); }
             });
