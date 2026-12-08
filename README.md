@@ -14,6 +14,7 @@ Calm 浏览器的用户脚本分发站。脚本放在这里通过 GitHub Pages �
 index.html              首页，读取 scripts.json 动态渲染脚本列表
 scripts.json            更新清单（唯一的数据源，Calm app 和首页都读它）
 scripts/                脚本本体（*.user.js，带标准 UserScript 元数据头）
+config.json             应用级远程配置（镜像 / RSSHub 实例 / 功能开关），见下文
 .nojekyll               跳过 Jekyll 处理，部署更快、路径不受限
 ```
 
@@ -28,6 +29,23 @@ scripts/                脚本本体（*.user.js，带标准 UserScript 元数�
 | `scripts[].sha256` | 可选但推荐，app 下载后校验完整性 |
 | `scripts[].url` / `mirrors` | 主地址（Pages）与备用地址（jsDelivr / raw），app 侧按顺序回退 |
 | `scripts[].changelog` | 展示用更新日志 |
+
+## 应用级远程配置（config.json）
+
+Calm 启动时拉取根目录的 `config.json`，把「镜像 / RSSHub 实例 / 广告订阅源 / 功能开关」
+从写死在 APK 里变成可远程更新——站点改版或实例挂掉时**不用发版**。
+地址：<https://longyakss.github.io/calm-scripts/config.json>
+
+| 字段 | 说明 |
+|---|---|
+| `githubMirrors[]` | GitHub 加速镜像，app 取**第一个**非空项 |
+| `rsshubInstances[]` | RSSHub 公共实例，排前的优先用；app 内置实例仍作兜底 |
+| `adblockSources[]` | 广告规则订阅源 |
+| `featureFlags` | 功能开关，目前 `youtubeDownload` / `bilibiliDownload`，**缺省即开启**，设为 `false` 才关闭 |
+
+app 侧的取值顺序：上次拉到的缓存 → 内置默认。单个字段缺失或类型写错只回退该字段的默认值，
+不影响其它字段；整个文件不是合法 JSON 时三级地址全部跳过、沿用旧值（不弹错误）。
+改完 commit + push 即生效，app 下次启动刷新。
 
 ## 新增一个脚本
 

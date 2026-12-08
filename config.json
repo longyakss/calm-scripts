@@ -1,0 +1,18 @@
+{
+  "githubMirrors": [
+    "https://ghfast.top"
+  ],
+  "rsshubInstances": [
+    "https://rsshub.rssforever.com",
+    "https://rsshub.pseudoyu.com",
+    "https://rsshub.app"
+  ],
+  "adblockSources": [
+    "https://anti-ad.net/domains.txt",
+    "https://cdn.jsdelivr.net/gh/privacy-protection-tools/anti-AD@master/anti-ad-domains.txt"
+  ],
+  "featureFlags": {
+    "youtubeDownload": true,
+    "bilibiliDownload": true
+  }
+}
